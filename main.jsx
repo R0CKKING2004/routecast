@@ -7,14 +7,19 @@ const colors=['#008565','#b58200','#de650a','#d52d45','#74186b']
 const levels=['Low','Moderate','High','Severe','No travel']
 const clock=t=>new Date(t*1000).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 const time=h=>Math.floor(Math.round(h*60)/60)+'h '+Math.round(h*60)%60+'m'
+const truckIcon=L.divIcon({className:'truck-pin',iconSize:[44,44],iconAnchor:[22,22],
+ html:'<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="#154de0" stroke="white" stroke-width="3"/><path fill="white" d="M9 14h15v12H9zm17 4h5l5 6v3H26z"/><path fill="#154de0" d="M28 20h2l3 3h-5z"/><g fill="#102344" stroke="white" stroke-width="2"><circle cx="15" cy="28" r="3"/><circle cx="30" cy="28" r="3"/></g></svg>'})
 function Chart({data,id,hour}){
  const box=useRef(), map=useRef()
+ const [tracking,track]=useState(false),[fix,update]=useState(null),[notice,report]=useState('')
+ const follow=useRef(false)
  useEffect(()=>{
   const m=map.current=L.map(box.current,{zoomSnap:.25,zoomControl:false,scrollWheelZoom:false})
   L.control.zoom({position:'topright'}).addTo(m)
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:18}).addTo(m)
   const bounds=L.latLngBounds(data.routes.flatMap(r=>r.line))
-  const fit=()=>{m.stop();m.invalidateSize({pan:false});m.fitBounds(bounds,{paddingTopLeft:[42,58],paddingBottomRight:[56,40],animate:false})}
+  const fit=()=>{follow.current=false;m.stop();m.invalidateSize({pan:false});m.fitBounds(bounds,{paddingTopLeft:[42,58],paddingBottomRight:[56,40],animate:false})}
+  m.on('dragstart',()=>{follow.current=false})
   const control=new L.Control({position:'topleft'})
   control.onAdd=()=>{
    const btn=L.DomUtil.create('button','leaflet-bar')
@@ -26,10 +31,39 @@ function Chart({data,id,hour}){
   }
   control.addTo(m)
   fit()
-  const observer=new ResizeObserver(fit)
+  const observer=new ResizeObserver(()=>follow.current?m.invalidateSize():fit())
   observer.observe(box.current)
   return ()=>{observer.disconnect();m.remove()}
  },[data])
+ useEffect(()=>{
+  if(!tracking)return
+  let active=true
+  function stop(message){
+   follow.current=false;track(false);update(null);report(message)
+  }
+  if(!navigator.geolocation){stop('Location unavailable in this browser.');return}
+  const watch=navigator.geolocation.watchPosition(({coords,timestamp})=>{
+   if(!active)return
+   const pos=[coords.latitude,coords.longitude]
+   update({pos,accuracy:Math.ceil(coords.accuracy),time:new Date(timestamp).toLocaleTimeString()})
+   report('')
+   if(follow.current){
+    const m=map.current
+    m.setView(pos,Math.max(14,m.getZoom()),{animate:false})
+   }
+  },e=>{
+   if(!active)return
+   if(e.code===1)stop('Location blocked. Allow access to track.')
+   else {update(null);report('Waiting for a location fix…')}
+  },{enableHighAccuracy:true,maximumAge:5000,timeout:20000})
+  return ()=>{active=false;navigator.geolocation.clearWatch(watch)}
+ },[tracking])
+ useEffect(()=>{
+  if(!fix)return
+  const marker=L.marker(fix.pos,{icon:truckIcon,zIndexOffset:1500,title:'Your truck'})
+   .bindTooltip('Your location · ±'+fix.accuracy+' m',{direction:'top',offset:[0,-22]}).addTo(map.current)
+  return ()=>marker.remove()
+ },[fix,data])
  useEffect(()=>{
   const group=L.layerGroup().addTo(map.current)
   for(const r of [...data.routes].sort((a,b)=>Number(a.id===id)-Number(b.id===id))){
@@ -42,7 +76,6 @@ function Chart({data,id,hour}){
    }
   }
   const line=data.routes[0].line
-  if(data.gps)L.circleMarker(data.gps,{radius:9,color:'white',fillColor:'#174dda',fillOpacity:1}).bindTooltip('Your location').addTo(group)
   for(const [pos,label] of [[line[0],data.gps?'GPS origin':'Start'],[line.at(-1),'End']]){
    L.tooltip({permanent:true,direction:'top',offset:[0,-8],opacity:1}).setLatLng(pos).setContent(label).addTo(group)
   }
@@ -77,7 +110,14 @@ function Chart({data,id,hour}){
   m.on('moveend resize zoomend',draw)
   return ()=>{m.off('moveend resize zoomend',draw);canvas.remove()}
  },[data,hour])
- return <div ref={box} className="map"/>
+ return <><div ref={box} className="map"/>
+ <div className="tracker">
+ <button aria-pressed={tracking} onClick={()=>{
+  follow.current=!tracking;update(null);report('');track(!tracking)
+ }}>{tracking?'Stop tracking':'Track my truck'}</button>
+ {fix&&<button onClick={()=>{follow.current=true;map.current.setView(fix.pos,Math.max(14,map.current.getZoom()))}}>Recenter</button>}
+ <span role="status">{notice||(fix?'±'+fix.accuracy+' m · Updated '+fix.time:tracking?'Locating…':'Show your device on the map')}</span>
+ </div></>
 }
 function City({name,title,initial}){
  const [value,setValue]=useState(initial),[pos,setPos]=useState(''),[items,list]=useState([]),[note,msg]=useState('')

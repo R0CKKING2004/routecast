@@ -88,3 +88,7 @@ th{position:sticky;top:0;background:var(--panel);color:var(--muted);font-size:13
  footer span{display:inline-block}
 }
 @media(prefers-reduced-motion:reduce){.loading:before{animation:none}}
+.truck-pin{filter:drop-shadow(0 3px 5px #0b245880)}
+.tracker{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.tracker button{background:var(--soft);color:var(--accent);padding:7px 12px}
+.tracker button[aria-pressed=true]{color:var(--danger)}
