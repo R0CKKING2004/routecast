@@ -7,6 +7,23 @@ def key(winds, duration=1):
     return score(dict(points=points,duration=duration),0)
 
 class Acceptance(unittest.TestCase):
+    @patch("app.sleep")
+    @patch("app.urlopen")
+    def test_weather_unavailable(self,opener,pause):
+        from app import api,ProviderError
+        opener.side_effect=TimeoutError()
+        with self.assertRaisesRegex(ProviderError,"Weather service"):
+            api("https://api.open-meteo.com/v1/forecast")
+        self.assertEqual(opener.call_count,2)
+
+    @patch("app.api")
+    def test_backup(self,provider):
+        from app import ProviderError
+        provider.side_effect=[ProviderError("Routing"),ProviderError("Backup")]
+        with self.assertRaisesRegex(ProviderError,"Backup"):
+            plan(dict(step=25,start=0,load=1000,origin="A",destination="B",originPos="13,80",destinationPos="11,77"))
+        self.assertIn("routing.openstreetmap.de",provider.call_args.args[0])
+
     def test_load_edges(self):
         for lb,expected in [(0,[2,3]),(30000,[2,3]),(30001,[2,4]),(40000,[2,4]),(40001,[3,4])]:
             self.assertEqual([risk(w,0,0,lb) for w in [24.99,25,34.99,35,44.99,45,54.99,55]],

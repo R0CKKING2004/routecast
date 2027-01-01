@@ -1,7 +1,9 @@
 import os, json, math, secrets
 from itertools import accumulate
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+from time import sleep
 from pathlib import Path
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
@@ -18,9 +20,27 @@ def risk(w,r,s,lb):
     wind = 4 if w>=55 or (w>=45 and lb>30000) else 3 if w>=45 or (w>=35 and lb>40000) else 2 if w>=35 else int(w>=25)
     return max(wind, sum([r>=.1,r>=.25,r>=.5,r>1]), sum([s>=.5,s>=1,s>=2,s>3]))
 
+class ProviderError(OSError):
+    pass
+
 def api(url,**params):
-    with urlopen(url+"?"+urlencode(params),timeout=12) as f:
-        return json.load(f)
+    stage = "Routing" if "/route/" in url else "Weather" if "/forecast" in url else "City search"
+    req=Request(url+"?"+urlencode(params),headers={
+        "User-Agent":"Routecast/1.0 (+https://github.com/R0CKKING2004/routecast)",
+        "Accept":"application/json"})
+    for attempt in range(2):
+        try:
+            with urlopen(req,timeout=18) as f:
+                return json.load(f)
+        except HTTPError as exc:
+            if exc.code==429:
+                raise ProviderError(f"{stage} service rate limit reached. Please try later.") from exc
+            if exc.code<500 or attempt:
+                raise ProviderError(f"{stage} service returned HTTP {exc.code}. Try again later.") from exc
+        except (OSError,json.JSONDecodeError) as exc:
+            if attempt:
+                raise ProviderError(f"{stage} service did not respond correctly. Please retry.") from exc
+        sleep(1.1)
 
 def city(name):
     matches=api("https://geocoding-api.open-meteo.com/v1/search",name=name,count=1).get("results")
@@ -117,8 +137,16 @@ def plan(q):
             raise ValueError("Choose different cities.")
         def drive(nodes,alternatives):
             places=";".join(f"{lon},{lat}" for lat,lon in nodes)
-            return api("https://router.project-osrm.org/route/v1/driving/"+places,
-                       alternatives=alternatives,overview="full",annotations="distance,duration",geometries="geojson")["routes"]
+            options=dict(alternatives=alternatives,overview="full",annotations="distance,duration",geometries="geojson")
+            for host in ("router.project-osrm.org","routing.openstreetmap.de/routed-car"):
+                try:
+                    result=api("https://"+host+"/route/v1/driving/"+places,**options)
+                    if result.get("routes"):
+                        return result["routes"]
+                except ProviderError:
+                    if host!="router.project-osrm.org":
+                        raise
+            raise ProviderError("Routing service found no road connection. Check both endpoints.")
         raw=drive([a,b],3)
         for sign in (1,-1,2,-2):
             if len(raw)>=3: break
@@ -154,6 +182,8 @@ def plan(q):
 def endpoint(request):
     try:
         return JsonResponse(plan(request.POST if request.method=="POST" else request.GET))
+    except ProviderError as e:
+        return JsonResponse({"error":str(e)},status=502)
     except ValueError as e:
         return JsonResponse({"error":str(e)},status=400)
     except (OSError,KeyError,IndexError,TypeError,OverflowError):
