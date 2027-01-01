@@ -99,12 +99,26 @@ function City({name,title,initial}){
   setValue(label);setPos(coords);list([]);edit(false);msg('')
  }
  function gps(){
-  const failed=()=>{locate(false);msg('Location unavailable. Allow location access or enter a city.')}
-  if(!navigator.geolocation)return failed()
+  const failed=text=>{locate(false);msg(text)}
+  if(!window.isSecureContext)return failed('Open the HTTPS site to use location.')
+  if(!navigator.geolocation)return failed('This browser has no location service. Enter your city.')
+  choose('','')
   locate(true);msg('Finding location…')
-  navigator.geolocation.getCurrentPosition(({coords})=>{
+  function success({coords}){
    locate(false);choose('Current location',[coords.latitude.toFixed(4),coords.longitude.toFixed(4)].join(','))
-  },failed,{timeout:12000,enableHighAccuracy:true})
+   msg('Estimated accuracy ±'+Math.ceil(coords.accuracy)+' m. Check the start point before using the route.')
+  }
+  function request(precise){
+   navigator.geolocation.getCurrentPosition(success,error=>{
+    if(error.code===1)return failed('Location access blocked. Open the site directly in a browser and check site permissions.')
+    if(precise){
+     msg('Trying standard accuracy…')
+     return request(false)
+    }
+    failed(error.code===3?'Location timed out. Retry or enter your city.':'Device could not determine your position. Try Wi-Fi or enter your city.')
+   },{timeout:precise?8000:15000,enableHighAccuracy:precise,maximumAge:0})
+  }
+  request(true)
  }
  return <div className="city" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)){edit(false);list([])}}}>
  <label>{title}<input autoComplete="off" name={name} value={value} readOnly={locating} required
