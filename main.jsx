@@ -172,6 +172,54 @@ function City({name,title,initial}){
  })}</div>}
  <div role="status">{note}</div></div>
 }
+const metrics=[
+ {name:'Severe miles',value:r=>r.miles[3],unit:'mi',color:'#d94157'},
+ {name:'High-risk miles',value:r=>r.miles[2],unit:'mi',color:'#e47726'},
+ {name:'Average risk',value:r=>r.average,unit:'/ 4',color:'#9873de'},
+ {name:'Travel time',value:r=>r.duration,unit:'h',color:'#4379ec'},
+ {name:'Distance',value:r=>r.distance,unit:'mi',color:'#148c99'},
+ {name:'No Travel miles',value:r=>r.miles[4],unit:'mi',color:'#ad4a96'}
+]
+function display(metric,r){
+ const v=metric.value(r)
+ return metric.unit==='h'?time(v):v.toFixed(metric.unit==='mi'?1:2)+' '+metric.unit
+}
+function explain(best,other){
+ if(other.peak===4)return 'Route '+(other.id+1)+' is excluded because it has a No Travel checkpoint.'
+ const priority=metrics.slice(0,4).find(m=>m.value(best)!==m.value(other))
+ if(!priority)return 'Route '+(other.id+1)+' ties on all four criteria. The first returned route wins the tie.'
+ const readable=display(priority,best)!==display(priority,other)
+ const detail=readable?display(priority,best)+' vs '+display(priority,other):'difference below display precision'
+ return 'Compared with Route '+(other.id+1)+', '+['fewer severe miles','fewer high-risk miles','lower average risk','shorter travel time'][metrics.indexOf(priority)]+' decided the ranking ('+detail+').'
+}
+function Insights({routes,id,select}){
+ const [index,change]=useState(3)
+ const metric=metrics[index],best=routes[0]
+ const max=Math.max(...routes.map(metric.value))
+ return <div className="insights">
+ <article><div className="metric-head"><h3>Route comparison</h3>
+ <select aria-label="Comparison metric" value={index} onChange={e=>change(Number(e.target.value))}>
+ {metrics.map((m,i)=><option value={i} key={m.name}>{m.name}</option>)}</select></div>
+ {routes.map(route=><button key={route.id} className="compare-row" aria-pressed={route.id===id} onClick={()=>select(route.id)}>
+ <b>Route {route.id+1}</b><span aria-hidden="true"><i style={{background:metric.color,width:(max?100*metric.value(route)/max:0)+'%'}}/></span>
+ <span>{display(metric,route)}</span></button>)}
+ <p>{max===0?'All routes have zero for this metric.':'Bars start at zero. Select a row to inspect its checkpoints.'}</p></article>
+ <article className="reason">{best.peak===4?<><h3>No route recommended</h3><p>All three routes include No Travel conditions. Try another departure time.</p></>:<>
+ <h3>Why Route {best.id+1} is recommended</h3>
+ {routes.slice(1).map(other=><p key={other.id}>{explain(best,other)}</p>)}
+ <p>Priority order · Severe miles → High-risk miles → Average risk → Time</p></>}</article></div>
+}
+function Warnings({data,r}){
+ const worst=r.points.find(p=>p.risk===r.peak)
+ const blocked=data.routes.filter(x=>x.id!==r.id&&x.peak===4).map(x=>'Route '+(x.id+1))
+ return <div role="status" aria-live="polite" className={'weather-note tier'+r.peak}>
+ <b>{data.demo?'Sample · ':''}Route {r.id+1} · {levels[r.peak]}{r.peak>=2?' weather warning':' risk'}</b>
+ {r.peak===0?<p>All arrival checkpoints are rated Low.</p>:<p>
+ {r.peak===4?'Route blocked. ':''}First {levels[r.peak]} checkpoint at mile {worst.mi.toFixed(1)} · {clock(data.start+worst.eta*3600)}.
+ {' '}Wind {worst.weather[0]} mph · Rain {worst.weather[1]} in/h · Snow {worst.weather[2]} in/h.</p>}
+ {blocked.length>0&&<p className="blocked">No Travel on {blocked.join(' and ')}.</p>}
+ </div>
+}
 function App(){
  const [dark,toggle]=useState(()=>{
   try{return (localStorage.getItem('routecast-theme')|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark'}catch{return false}
@@ -220,13 +268,15 @@ function App(){
  {i===0&&x.peak<4&&<em>✓ Recommended</em>}
  <p>ETA {clock(data.start+x.duration*3600)}<br/>{x.miles[3].toFixed(1)} severe mi · {x.miles[2].toFixed(1)} high mi<br/>Average risk {x.average.toFixed(2)} / 4 {x.peak===4&&' · Blocked'}</p>
  <div className="bar">{x.miles.map((v,j)=><span key={j} style={{width:v/x.distance*100+'%',background:colors[j]}}/>)}</div></button>)}
- <p>Blocked routes rank last. Then compare severe miles, high miles, average risk and time.</p></aside>
+ </aside>
  <article><Chart data={data} id={id} hour={hour}/>
+ <Warnings data={data} r={r}/>
  <footer><b>Forecast heatmap</b> <output>+{hour}h</output> {clock(data.start+hour*3600)}
  <input aria-label="Forecast hours" type="range" min="0" max="48" value={hour} onChange={e=>slide(+e.target.value)}/>
  <div className="ticks">{[0,12,24,36,48].map(h=><button key={h} onClick={()=>slide(h)}>+{h}h</button>)}</div>
  {levels.map((l,i)=><span key={l}><b style={{color:colors[i]}}>● </b>{l}　</span>)}
  <p>Dots and table show risk at arrival. Shading shows forecast risk at the selected hour across all routes.</p></footer></article></section>
+ <Insights routes={data.routes} id={id} select={select}/>
  <h3>Route {id+1} · {r.points.length} checkpoints</h3><article className="scroll"><table><thead><tr>{['Mile','Local ETA','≋ Wind mph','☂ Rain in/h','❄ Snow in/h','Risk'].map(t=><th key={t}>{t}</th>)}</tr></thead>
  <tbody>{r.points.map(p=><tr key={p.mi}><td>{Math.round(p.mi)}</td><td>{clock(data.start+p.eta*3600)}</td>{p.weather.map((x,i)=><td key={i}>{x}</td>)}<td style={{color:colors[p.risk]}}>{levels[p.risk]}</td></tr>)}</tbody></table></article></>}
  <p>Planning prototype only. Driving routes do not check truck restrictions, closures or legal rest periods.</p></main></>
