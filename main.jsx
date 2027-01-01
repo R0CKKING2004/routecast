@@ -42,7 +42,8 @@ function Chart({data,id,hour}){
    }
   }
   const line=data.routes[0].line
-  for(const [pos,label] of [[line[0],'Start'],[line.at(-1),'End']]){
+  if(data.gps)L.circleMarker(data.gps,{radius:9,color:'white',fillColor:'#174dda',fillOpacity:1}).bindTooltip('Your location').addTo(group)
+  for(const [pos,label] of [[line[0],data.gps?'GPS origin':'Start'],[line.at(-1),'End']]){
    L.tooltip({permanent:true,direction:'top',offset:[0,-8],opacity:1}).setLatLng(pos).setContent(label).addTo(group)
   }
   return ()=>group.remove()
@@ -78,6 +79,45 @@ function Chart({data,id,hour}){
  },[data,hour])
  return <div ref={box} className="map"/>
 }
+function City({name,title,initial}){
+ const [value,setValue]=useState(initial),[pos,setPos]=useState(''),[items,list]=useState([]),[note,msg]=useState('')
+ const [editing,edit]=useState(false),[locating,locate]=useState(false)
+ useEffect(()=>{
+  if(!editing||value.trim().length<2)return
+  const c=new AbortController()
+  const timer=setTimeout(async()=>{
+   try{
+    const res=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&name='+encodeURIComponent(value.trim()),{signal:c.signal})
+    if(!res.ok)throw Error()
+    const found=(await res.json()).results||[]
+    if(!c.signal.aborted){list(found);msg(found.length?'':'No cities found')}
+   }catch(e){if(!c.signal.aborted)msg('Suggestions unavailable. Type the city manually.')}
+  },300)
+  return ()=>{clearTimeout(timer);c.abort()}
+ },[editing,value])
+ function choose(label,coords){
+  setValue(label);setPos(coords);list([]);edit(false);msg('')
+ }
+ function gps(){
+  const failed=()=>{locate(false);msg('Location unavailable. Allow location access or enter a city.')}
+  if(!navigator.geolocation)return failed()
+  locate(true);msg('Finding location…')
+  navigator.geolocation.getCurrentPosition(({coords})=>{
+   locate(false);choose('Current location',[coords.latitude.toFixed(4),coords.longitude.toFixed(4)].join(','))
+  },failed,{timeout:12000,enableHighAccuracy:true})
+ }
+ return <div className="city" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)){edit(false);list([])}}}>
+ <label>{title}<input autoComplete="off" name={name} value={value} readOnly={locating} required
+ onFocus={e=>e.target.select()} onKeyDown={e=>{if(e.key==='Escape'){list([]);edit(false)}}}
+ onChange={e=>{setValue(e.target.value);setPos('');edit(true);list([]);msg('')}}/></label>
+ <input type="hidden" name={name+'Pos'} value={pos}/>
+ {name==='origin'&&<button type="button" className="gps" disabled={locating} onClick={gps}>◎ Use my location</button>}
+ {items.length>0&&<div className="choices">{items.map(m=>{
+  const label=[m.name,m.admin1,m.country].filter(Boolean).join(', ')
+  return <button type="button" key={m.id} onClick={()=>choose(label,[m.latitude,m.longitude].join(','))}>{label}</button>
+ })}</div>}
+ <div role="status">{note}</div></div>
+}
 function App(){
  const [data,set]=useState(),[id,select]=useState(0),[hour,slide]=useState(0),[error,fail]=useState(''),[busy,wait]=useState(false)
  const form=useRef()
@@ -87,7 +127,8 @@ function App(){
   q.set('demo',demo?1:0)
   wait(true);fail('')
   try{
-   const d=await (await fetch('/plan?'+q)).json()
+   const d=await (await fetch('/plan',{method:'POST',body:q})).json()
+   if(!demo&&q.get('origin')==='Current location'&&q.get('originPos'))d.gps=q.get('originPos').split(',').map(Number)
    if(d.error)throw Error(d.error)
    set({...d,load:q.get("load"),step:q.get("step")});select(d.routes[0].id);slide(0)
   }catch(e){fail(e.message+' Previous results remain below.')}
@@ -97,8 +138,8 @@ function App(){
  const r=data?.routes.find(x=>x.id===id)
  return <><header><strong>↗ Routecast</strong> / Dispatch planner <small>Weather-aware routing</small></header>
  <main><form ref={form} onSubmit={e=>{e.preventDefault();run(false)}}>
- <label>Origin<input name="origin" defaultValue="Chicago" required/></label>
- <label>Destination<input name="destination" defaultValue="Detroit" required/></label>
+ <City title="Origin" name="origin" initial="Chicago"/>
+ <City title="Destination" name="destination" initial="Detroit"/>
  <label>Departure · local<input type="datetime-local" name="start" required defaultValue={new Date(Date.now()+3600000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)}/></label>
  <label>Load · lb<input name="load" type="number" min="0" max="200000" required defaultValue="32000"/></label>
  <label>Spacing<select name="step" defaultValue="25">{[10,25,50].map(x=><option key={x} value={x}>{x} mi</option>)}</select></label>

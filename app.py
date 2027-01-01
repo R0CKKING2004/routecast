@@ -89,6 +89,14 @@ def score(route,lb):
     route["average"]=sum(i*x for i,x in enumerate(totals))/sum(totals)
     return (route["peak"]==4, totals[4],totals[3],totals[2],route["average"],route["duration"])
 
+def resolve(q,key):
+    if not q.get(key+'Pos'):
+        return city(q[key][:90])
+    lat,lon=map(float,q[key+'Pos'].split(','))
+    if not (-90<=lat<=90 and -180<=lon<=180):
+        raise ValueError("Invalid location")
+    return [lat,lon],q[key][:150]
+
 def plan(q):
     step=int(q["step"])
     lb=float(q["load"])
@@ -102,8 +110,8 @@ def plan(q):
         routes=[dict(line=[a,[41.6,-87.3],via,[42.25,-83.7],b],distance=d,duration=d/55)
                 for via,d in [([42.29,-85.58],283),([41.68,-85.6],305),([41.13,-85.14],337)]]
     else:
-        a,x=city(q["origin"][:90])
-        b,y=city(q["destination"][:90])
+        a,x=resolve(q,"origin")
+        b,y=resolve(q,"destination")
         names=[x,y]
         if a==b:
             raise ValueError("Choose different cities.")
@@ -145,7 +153,7 @@ def plan(q):
 
 def endpoint(request):
     try:
-        return JsonResponse(plan(request.GET))
+        return JsonResponse(plan(request.POST if request.method=="POST" else request.GET))
     except ValueError as e:
         return JsonResponse({"error":str(e)},status=400)
     except (OSError,KeyError,IndexError,TypeError,OverflowError):
