@@ -4,6 +4,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from time import sleep
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from django.core.cache import cache
 from hashlib import sha256
 from pathlib import Path
@@ -75,6 +77,49 @@ def samples(line,miles,step,legs=None):
             j,t=len(line)-1,1
         fraction=(times[j-1]+t*(times[j]-times[j-1]))/times[-1] if times else mile/miles
         yield dict(mi=mile,fraction=fraction,pos=[round(x+t*(y-x),5) for x,y in zip(line[j-1],line[j])])
+
+def met_hours(pos):
+    lat,lon=[round(v,3) for v in pos]
+    key=f"met:{lat}:{lon}"
+    saved=cache.get(key)
+    if saved is not None:
+        return saved
+    feed=api("https://api.met.no/weatherapi/locationforecast/2.0/compact",lat=lat,lon=lon)
+    hours={}
+    for row in feed["properties"]["timeseries"]:
+        block=row["data"]
+        hour=block.get("next_1_hours")
+        if not hour:
+            continue
+        speed=block["instant"]["details"]["wind_speed"]
+        amount=hour["details"]["precipitation_amount"]/25.4
+        symbol=hour["summary"]["symbol_code"]
+        snow="snow" in symbol or "sleet" in symbol
+        if amount and not snow and "rain" not in symbol:
+            continue
+        rain=0 if "snow" in symbol else amount
+        hours[int(datetime.fromisoformat(row["time"]).timestamp())]=[
+            round(speed*2.236936,4),round(rain,6),round(amount*10,6) if snow else 0]
+    if hours:
+        cache.set(key,hours,1800)
+    return hours
+
+def fallback(points,start):
+    groups={}
+    for p in points:
+        groups.setdefault(tuple(p["pos"]),[]).append(p)
+    def fill(pos):
+        hours=met_hours(pos)
+        def at(offset):
+            t=round(start/3600+offset)*3600
+            if t not in hours:
+                raise ValueError("Backup hourly data unavailable for this time. Try a departure within the next few hours.")
+            return hours[t]
+        preview=[at(i) for i in range(49)]
+        for p in groups[pos]:
+            p.update(weather=at(p["eta"]),hours=preview)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(fill,groups))
 
 def forecasts(points,start):
     groups={}
@@ -187,9 +232,22 @@ def plan(q):
                     f=math.exp(-((p["mi"]-145-70*math.sin(t/5))/55)**2)
                     return [round(12+[37,16,25][i]*f,1),round(f*[.64,.15,.32][i],2),0]
                 p.update(weather=mock(p["eta"]),hours=[mock(h) for h in range(49)])
-    if not demo: forecasts(points,start)
+    backup=False
+    if not demo:
+        try:
+            if cache.get("weather-cooldown"):
+                raise ProviderError("429")
+            forecasts(points,start)
+        except ProviderError as exc:
+            if "429" in str(exc):
+                cache.set("weather-cooldown",True,900)
+            backup=True
+            try:
+                fallback(points,start)
+            except (OSError,KeyError,TypeError) as err:
+                raise ProviderError("Both weather sources unavailable. Please retry later.") from err
     routes.sort(key=lambda r:score(r,lb))
-    return dict(routes=routes,names=names,start=start,demo=demo)
+    return dict(routes=routes,names=names,start=start,demo=demo,backup=backup)
 
 def endpoint(request):
     try:

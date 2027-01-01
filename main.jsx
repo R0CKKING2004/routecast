@@ -160,7 +160,8 @@ function App(){
  <button disabled={busy}>{busy?'Planning…':'Plan live trip →'}</button><button className="light" disabled={busy} type="button" onClick={()=>run(true)}>Sample trip</button></form>
  {error&&<p role="alert">{error}</p>}
  {data&&<><h2>{data.names.join(' → ')}</h2>
- <p>{data.demo?'SAMPLE • Simulated routes and weather':'OSRM driving routes • Open-Meteo forecasts'} · {clock(data.start)} · {data.load} lb · {data.step} mi spacing</p>
+ <p>{data.demo?'SAMPLE • Simulated routes and weather':data.backup?'OSRM • Backup forecast':'OSRM driving routes • Open-Meteo forecasts'} · {clock(data.start)} · {data.load} lb · {data.step} mi spacing</p>
+ {data.backup&&<p>Weather data © <a href="https://api.met.no/">MET Norway</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Precipitation type inferred from weather symbols. Snow depth estimated at 10:1. Sleet counts toward both risks.</p>}
  <section><aside><h3>{data.routes[0].peak===4?'No viable route':'Ranked routes'}</h3>
  {data.routes.map((x,i)=><button key={x.id} className={'card '+(x.id===id?'active':'')} onClick={()=>select(x.id)}>
  <b>Route {x.id+1}</b><strong style={{color:colors[x.peak]}}>{levels[x.peak]}</strong>

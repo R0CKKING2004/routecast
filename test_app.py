@@ -7,6 +7,18 @@ def key(winds, duration=1):
     return score(dict(points=points,duration=duration),0)
 
 class Acceptance(unittest.TestCase):
+    @patch('app.met_hours')
+    def test_backup_window(self,source):
+        from app import fallback
+        source.return_value={3600*i:[i,0,0] for i in range(49)}
+        points=[dict(pos=[1,2],eta=i) for i in (0,5)]
+        fallback(points,0)
+        source.assert_called_once()
+        self.assertEqual(points[1]['weather'][0],5)
+        self.assertEqual(len(points[0]['hours']),49)
+        del source.return_value[3600]
+        with self.assertRaises(ValueError): fallback(points,0)
+
     @patch("app.sleep")
     @patch("app.urlopen")
     def test_weather_unavailable(self,opener,pause):
