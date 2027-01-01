@@ -133,6 +133,14 @@ function City({name,title,initial}){
  <div role="status">{note}</div></div>
 }
 function App(){
+ const [dark,toggle]=useState(()=>{
+  try{return (localStorage.getItem('routecast-theme')|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark'}catch{return false}
+ })
+ useEffect(()=>{
+  const theme=dark?'dark':'light'
+  document.documentElement.dataset.theme=theme
+  try{localStorage.setItem('routecast-theme',theme)}catch{}
+ },[dark])
  const [data,set]=useState(),[id,select]=useState(0),[hour,slide]=useState(0),[error,fail]=useState(''),[busy,wait]=useState(false)
  const form=useRef()
  async function run(demo){
@@ -150,19 +158,22 @@ function App(){
  }
  useEffect(()=>{run(true)},[])
  const r=data?.routes.find(x=>x.id===id)
- return <><header><strong>↗ Routecast</strong> / Dispatch planner <small>Weather-aware routing</small></header>
+ return <><header><div className="nav"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#3264ef"/><g fill="none" stroke="white" strokeWidth="2" strokeLinejoin="round"><path d="M8 24V13H23V24H16M23 17H28L32 22V25H30M23 24H25"/><circle cx="13" cy="25" r="3"/><circle cx="27" cy="25" r="3"/></g></svg><strong>Routecast</strong><small>Dispatch planner</small>
+ <button className="theme" aria-label="Dark mode" aria-pressed={dark} onClick={()=>toggle(!dark)}><span>☀ Light</span><span>☾ Dark</span></button></div></header>
  <main><form ref={form} onSubmit={e=>{e.preventDefault();run(false)}}>
+ <h3>Plan your trip</h3>
  <City title="Origin" name="origin" initial="Chicago"/>
  <City title="Destination" name="destination" initial="Detroit"/>
  <label>Departure · local<input type="datetime-local" name="start" required defaultValue={new Date(Date.now()+3600000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)}/></label>
  <label>Load · lb<input name="load" type="number" min="0" max="200000" required defaultValue="32000"/></label>
  <label>Spacing<select name="step" defaultValue="25">{[10,25,50].map(x=><option key={x} value={x}>{x} mi</option>)}</select></label>
  <button disabled={busy}>{busy?'Planning…':'Plan live trip →'}</button><button className="light" disabled={busy} type="button" onClick={()=>run(true)}>Sample trip</button></form>
+ {busy&&<div role="status" className="loading">Calculating routes and weather…</div>}
  {error&&<p role="alert">{error}</p>}
- {data&&<><h2>{data.names.join(' → ')}</h2>
+ {data&&<><div className="summary"><div className="source">{data.demo?'Sample trip':data.backup?'Live · Backup':'Live forecast'}</div><h2>{data.names.join(' → ')}</h2>
  <p>{data.demo?'SAMPLE • Simulated routes and weather':data.backup?'OSRM • Backup forecast':'OSRM driving routes • Open-Meteo forecasts'} · {clock(data.start)} · {data.load} lb · {data.step} mi spacing</p>
  {data.backup&&<p>Weather data © <a href="https://api.met.no/">MET Norway</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Precipitation type inferred from weather symbols. Snow depth estimated at 10:1. Sleet counts toward both risks.</p>}
- <section><aside><h3>{data.routes[0].peak===4?'No viable route':'Ranked routes'}</h3>
+ </div><section><aside><h3>{data.routes[0].peak===4?'No viable route':'Compare routes'}</h3>
  {data.routes.map((x,i)=><button key={x.id} className={'card '+(x.id===id?'active':'')} onClick={()=>select(x.id)}>
  <b>Route {x.id+1}</b><strong style={{color:colors[x.peak]}}>{levels[x.peak]}</strong>
  <div>{time(x.duration)} · {Math.round(x.distance)} mi</div>
@@ -171,11 +182,12 @@ function App(){
  <div className="bar">{x.miles.map((v,j)=><span key={j} style={{width:v/x.distance*100+'%',background:colors[j]}}/>)}</div></button>)}
  <p>Blocked routes rank last. Then compare severe miles, high miles, average risk and time.</p></aside>
  <article><Chart data={data} id={id} hour={hour}/>
- <footer><b>Forecast heatmap · +{hour}h</b> {clock(data.start+hour*3600)}
+ <footer><b>Forecast heatmap</b> <output>+{hour}h</output> {clock(data.start+hour*3600)}
  <input aria-label="Forecast hours" type="range" min="0" max="48" value={hour} onChange={e=>slide(+e.target.value)}/>
+ <div className="ticks">{[0,12,24,36,48].map(h=><button key={h} onClick={()=>slide(h)}>+{h}h</button>)}</div>
  {levels.map((l,i)=><span key={l}><b style={{color:colors[i]}}>● </b>{l}　</span>)}
  <p>Dots and table show risk at arrival. Shading shows forecast risk at the selected hour across all routes.</p></footer></article></section>
- <h3>Route {id+1} · Checkpoints</h3><article className="scroll"><table><thead><tr>{['Mile','Local ETA','Wind mph','Rain in/h','Snow in/h','Risk'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+ <h3>Route {id+1} · {r.points.length} checkpoints</h3><article className="scroll"><table><thead><tr>{['Mile','Local ETA','≋ Wind mph','☂ Rain in/h','❄ Snow in/h','Risk'].map(t=><th key={t}>{t}</th>)}</tr></thead>
  <tbody>{r.points.map(p=><tr key={p.mi}><td>{Math.round(p.mi)}</td><td>{clock(data.start+p.eta*3600)}</td>{p.weather.map((x,i)=><td key={i}>{x}</td>)}<td style={{color:colors[p.risk]}}>{levels[p.risk]}</td></tr>)}</tbody></table></article></>}
  <p>Planning prototype only. Driving routes do not check truck restrictions, closures or legal rest periods.</p></main></>
 }
