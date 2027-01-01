@@ -4,6 +4,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from time import sleep
+from django.core.cache import cache
+from hashlib import sha256
 from pathlib import Path
 from django.conf import settings
 from django.core.wsgi import get_wsgi_application
@@ -11,6 +13,7 @@ from django.http import JsonResponse, FileResponse
 from django.urls import path
 
 settings.configure(ROOT_URLCONF=__name__, SECRET_KEY=secrets.token_hex(),
+                   CACHES={"default":{"BACKEND":"django.core.cache.backends.locmem.LocMemCache","OPTIONS":{"MAX_ENTRIES":24}}},
                    ALLOWED_HOSTS=os.getenv("HOSTS","localhost,127.0.0.1,testserver").split(",")
                    + [os.getenv("RENDER_EXTERNAL_HOSTNAME","localhost")])
 application = get_wsgi_application()
@@ -34,7 +37,7 @@ def api(url,**params):
                 return json.load(f)
         except HTTPError as exc:
             if exc.code==429:
-                raise ProviderError(f"{stage} service rate limit reached. Please try later.") from exc
+                raise ProviderError(f"{stage} service rate limit reached (429). Try again later or use Sample trip for simulated data.") from exc
             if exc.code<500 or attempt:
                 raise ProviderError(f"{stage} service returned HTTP {exc.code}. Try again later.") from exc
         except (OSError,json.JSONDecodeError) as exc:
@@ -74,12 +77,20 @@ def samples(line,miles,step,legs=None):
         yield dict(mi=mile,fraction=fraction,pos=[round(x+t*(y-x),5) for x,y in zip(line[j-1],line[j])])
 
 def forecasts(points,start):
-    for k in range(0,len(points),20):
-        group=points[k:k+20]
+    groups={}
+    for p in points:
+        groups.setdefault(tuple(p["pos"]),[]).append(p)
+    unique=[items[0] for items in groups.values()]
+    for k in range(0,len(unique),20):
+        group=unique[k:k+20]
         coords=lambda i: ",".join(str(p["pos"][i]) for p in group)
-        data=api("https://api.open-meteo.com/v1/forecast", latitude=coords(0),longitude=coords(1),
-                 hourly="wind_speed_10m,rain,snowfall",wind_speed_unit="mph",precipitation_unit="inch",
-                 forecast_days=10,timeformat="unixtime")
+        key="forecast:"+sha256((coords(0)+"|"+coords(1)).encode()).hexdigest()
+        data=cache.get(key)
+        if data is None:
+            data=api("https://api.open-meteo.com/v1/forecast", latitude=coords(0),longitude=coords(1),
+                     hourly="wind_speed_10m,rain,snowfall",wind_speed_unit="mph",precipitation_unit="inch",
+                     forecast_days=10,timeformat="unixtime")
+            cache.set(key,data,600)
         results=data if isinstance(data,list) else [data]
         if len(results)!=len(group):
             raise ValueError("Missing checkpoint forecasts.")
@@ -93,8 +104,9 @@ def forecasts(points,start):
                 if None in vals:
                     raise ValueError("Incomplete forecast. Try another trip.")
                 return vals
-            p["weather"]=at(p["eta"])
-            p["hours"]=[at(i) for i in range(49)]
+            for point in groups[tuple(p["pos"])]:
+                point["weather"]=at(point["eta"])
+                point["hours"]=[at(i) for i in range(49)]
 
 def score(route,lb):
     totals=[0]*5

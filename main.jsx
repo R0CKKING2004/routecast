@@ -145,7 +145,7 @@ function App(){
    if(!demo&&q.get('origin')==='Current location'&&q.get('originPos'))d.gps=q.get('originPos').split(',').map(Number)
    if(d.error)throw Error(d.error)
    set({...d,load:q.get("load"),step:q.get("step")});select(d.routes[0].id);slide(0)
-  }catch(e){fail(e.message+' Previous results remain below.')}
+  }catch(e){fail(e.message+' No new trip was calculated.');set(null)}
   finally{wait(false)}
  }
  useEffect(()=>{run(true)},[])

@@ -56,6 +56,10 @@ class Acceptance(unittest.TestCase):
         forecasts([p],3600)
         self.assertEqual(p['weather'][0],4)
         self.assertEqual([v[0] for v in p['hours']],list(range(1,50)))
+        other=dict(pos=[0,0],eta=5)
+        forecasts([p,other],3600)
+        self.assertEqual(other['weather'][0],6)
+        api.assert_called_once()
         with self.assertRaises(ValueError): forecasts([p],3600*20)
 
 class Routing(unittest.TestCase):
