@@ -1,0 +1,126 @@
+import React,{useState,useEffect,useRef} from 'react'
+import {createRoot} from 'react-dom/client'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import './style.css'
+const colors=['#008565','#b58200','#de650a','#d52d45','#74186b']
+const levels=['Low','Moderate','High','Severe','No travel']
+const clock=t=>new Date(t*1000).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+const time=h=>Math.floor(Math.round(h*60)/60)+'h '+Math.round(h*60)%60+'m'
+function Chart({data,id,hour}){
+ const box=useRef(), map=useRef()
+ useEffect(()=>{
+  const m=map.current=L.map(box.current,{zoomSnap:.25,zoomControl:false,scrollWheelZoom:false})
+  L.control.zoom({position:'topright'}).addTo(m)
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:18}).addTo(m)
+  const bounds=L.latLngBounds(data.routes.flatMap(r=>r.line))
+  const fit=()=>{m.stop();m.invalidateSize({pan:false});m.fitBounds(bounds,{paddingTopLeft:[42,58],paddingBottomRight:[56,40],animate:false})}
+  const control=new L.Control({position:'topleft'})
+  control.onAdd=()=>{
+   const btn=L.DomUtil.create('button','leaflet-bar')
+   btn.type='button'
+   btn.textContent='Fit trip'
+   L.DomEvent.disableClickPropagation(btn)
+   btn.onclick=fit
+   return btn
+  }
+  control.addTo(m)
+  fit()
+  const observer=new ResizeObserver(fit)
+  observer.observe(box.current)
+  return ()=>{observer.disconnect();m.remove()}
+ },[data])
+ useEffect(()=>{
+  const group=L.layerGroup().addTo(map.current)
+  for(const r of [...data.routes].sort((a,b)=>Number(a.id===id)-Number(b.id===id))){
+   const active=id===r.id
+   L.polyline(r.line,{color:'white',weight:active?9:6}).addTo(group)
+   L.polyline(r.line,{color:active?'#174dda':'#536782',weight:active?5:3,dashArray:active?null:'6 5'}).bindTooltip('Route '+(r.id+1)+' · '+Math.round(r.distance)+' mi · '+time(r.duration)+' · '+levels[r.peak]+'<br>ETA '+clock(data.start+r.duration*3600)).addTo(group)
+   for(const p of r.points){
+    L.circleMarker(p.pos,{radius:active?6:4,color:'white',weight:2,fillColor:colors[p.risk],fillOpacity:1})
+    .bindPopup('<b>Route '+(r.id+1)+' · Mile '+Math.round(p.mi)+' · '+levels[p.risk]+'</b><br>ETA '+clock(data.start+p.eta*3600)+'<br>Wind '+p.weather[0]+' mph<br>Rain '+p.weather[1]+' in/h · Snow '+p.weather[2]+' in/h').addTo(group)
+   }
+  }
+  const line=data.routes[0].line
+  for(const [pos,label] of [[line[0],'Start'],[line.at(-1),'End']]){
+   L.tooltip({permanent:true,direction:'top',offset:[0,-8],opacity:1}).setLatLng(pos).setContent(label).addTo(group)
+  }
+  return ()=>group.remove()
+ },[data,id])
+ useEffect(()=>{
+  const m=map.current
+  const canvas=L.DomUtil.create('canvas','leaflet-zoom-hide',m.getPane('overlayPane'))
+  Object.assign(canvas.style,{position:'absolute',pointerEvents:'none',zIndex:'1'})
+  function draw(){
+   const size=m.getSize()
+   canvas.width=size.x
+   canvas.height=size.y
+   L.DomUtil.setPosition(canvas,m.containerPointToLayerPoint([0,0]))
+   const ctx=canvas.getContext('2d')
+   // Keep the worst category per pixel. Duplicate routes cannot increase risk.
+   const cells=new Map()
+   for(const route of data.routes)for(const p of route.points){
+    const {x,y}=m.latLngToContainerPoint(p.pos),key=x+','+y
+    const level=p.heat[hour]
+    if(!cells.has(key)||cells.get(key).level<level)cells.set(key,{x,y,level})
+   }
+   for(const {x,y,level} of [...cells.values()].sort((a,b)=>a.level-b.level)){
+    const g=ctx.createRadialGradient(x,y,0,x,y,38)
+    g.addColorStop(0,colors[level]+'be')
+    g.addColorStop(1,colors[level]+'00')
+    ctx.fillStyle=g
+    ctx.fillRect(x-38,y-38,76,76)
+   }
+  }
+  draw()
+  m.on('moveend resize zoomend',draw)
+  return ()=>{m.off('moveend resize zoomend',draw);canvas.remove()}
+ },[data,hour])
+ return <div ref={box} className="map"/>
+}
+function App(){
+ const [data,set]=useState(),[id,select]=useState(0),[hour,slide]=useState(0),[error,fail]=useState(''),[busy,wait]=useState(false)
+ const form=useRef()
+ async function run(demo){
+  const q=new URLSearchParams(new FormData(form.current))
+  q.set('start',Math.floor(new Date(q.get('start')).getTime()/1000))
+  q.set('demo',demo?1:0)
+  wait(true);fail('')
+  try{
+   const d=await (await fetch('/plan?'+q)).json()
+   if(d.error)throw Error(d.error)
+   set({...d,load:q.get("load"),step:q.get("step")});select(d.routes[0].id);slide(0)
+  }catch(e){fail(e.message+' Previous results remain below.')}
+  finally{wait(false)}
+ }
+ useEffect(()=>{run(true)},[])
+ const r=data?.routes.find(x=>x.id===id)
+ return <><header><strong>↗ Routecast</strong> / Dispatch planner <small>Weather-aware routing</small></header>
+ <main><form ref={form} onSubmit={e=>{e.preventDefault();run(false)}}>
+ <label>Origin<input name="origin" defaultValue="Chicago" required/></label>
+ <label>Destination<input name="destination" defaultValue="Detroit" required/></label>
+ <label>Departure · local<input type="datetime-local" name="start" required defaultValue={new Date(Date.now()+3600000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)}/></label>
+ <label>Load · lb<input name="load" type="number" min="0" max="200000" required defaultValue="32000"/></label>
+ <label>Spacing<select name="step" defaultValue="25">{[10,25,50].map(x=><option key={x} value={x}>{x} mi</option>)}</select></label>
+ <button disabled={busy}>{busy?'Planning…':'Plan live trip →'}</button><button className="light" disabled={busy} type="button" onClick={()=>run(true)}>Sample trip</button></form>
+ {error&&<p role="alert">{error}</p>}
+ {data&&<><h2>{data.names.join(' → ')}</h2>
+ <p>{data.demo?'SAMPLE • Simulated routes and weather':'OSRM driving routes • Open-Meteo forecasts'} · {clock(data.start)} · {data.load} lb · {data.step} mi spacing</p>
+ <section><aside><h3>{data.routes[0].peak===4?'No viable route':'Ranked routes'}</h3>
+ {data.routes.map((x,i)=><button key={x.id} className={'card '+(x.id===id?'active':'')} onClick={()=>select(x.id)}>
+ <b>Route {x.id+1}</b><strong style={{color:colors[x.peak]}}>{levels[x.peak]}</strong>
+ <div>{time(x.duration)} · {Math.round(x.distance)} mi</div>
+ {i===0&&x.peak<4&&<em>✓ Recommended</em>}
+ <p>ETA {clock(data.start+x.duration*3600)}<br/>{x.miles[3].toFixed(1)} severe mi · {x.miles[2].toFixed(1)} high mi<br/>Average risk {x.average.toFixed(2)} / 4 {x.peak===4&&' · Blocked'}</p>
+ <div className="bar">{x.miles.map((v,j)=><span key={j} style={{width:v/x.distance*100+'%',background:colors[j]}}/>)}</div></button>)}
+ <p>Blocked routes rank last. Then compare severe miles, high miles, average risk and time.</p></aside>
+ <article><Chart data={data} id={id} hour={hour}/>
+ <footer><b>Forecast heatmap · +{hour}h</b> {clock(data.start+hour*3600)}
+ <input aria-label="Forecast hours" type="range" min="0" max="48" value={hour} onChange={e=>slide(+e.target.value)}/>
+ {levels.map((l,i)=><span key={l}><b style={{color:colors[i]}}>● </b>{l}　</span>)}
+ <p>Dots and table show risk at arrival. Shading shows forecast risk at the selected hour across all routes.</p></footer></article></section>
+ <h3>Route {id+1} · Checkpoints</h3><article className="scroll"><table><thead><tr>{['Mile','Local ETA','Wind mph','Rain in/h','Snow in/h','Risk'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+ <tbody>{r.points.map(p=><tr key={p.mi}><td>{Math.round(p.mi)}</td><td>{clock(data.start+p.eta*3600)}</td>{p.weather.map((x,i)=><td key={i}>{x}</td>)}<td style={{color:colors[p.risk]}}>{levels[p.risk]}</td></tr>)}</tbody></table></article></>}
+ <p>Planning prototype only. Driving routes do not check truck restrictions, closures or legal rest periods.</p></main></>
+}
+createRoot(document.getElementById('root')).render(<App/>)

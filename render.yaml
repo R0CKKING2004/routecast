@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: routecast-trips
+    runtime: docker
+    plan: free
+    healthCheckPath: /
